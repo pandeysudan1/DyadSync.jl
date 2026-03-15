@@ -1,0 +1,17 @@
+name = "DyadSync"
+uuid = "d8e4f3a2-b7c1-4d9e-8f05-1a2b3c4d5e6f"
+authors = ["Madhusudhan Pandey <pandeysudan1@gmail.com>"]
+version = "0.1.0"
+
+[deps]
+DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
+Graphs         = "86223c79-3864-5bf0-83f7-82e725a168b6"
+
+[compat]
+julia = "1.9"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]
