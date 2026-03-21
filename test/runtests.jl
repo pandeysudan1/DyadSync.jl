@@ -143,6 +143,13 @@ using DyadSync
     end
 
     # ── Julia code generation ─────────────────────────────────────────────────
+    # Helper: compile SyncIR to Julia source and load it into a fresh module
+    function compile_and_load(cs::CompiledSync)
+        m = Module()
+        include_string(m, cs.source)
+        return m
+    end
+
     @testset "Julia code generation" begin
         c = RationalClock(1, 10)
         x = var(:x, Float64, c)
@@ -162,6 +169,73 @@ using DyadSync
         @test occursin("CodeGenTestState", cs.source)
         @test occursin("function tick_p", cs.source)
         @test occursin("function step!", cs.source)
+
+        # State struct contains all variables as fields
+        @test occursin("x :: Float64", cs.source)
+        @test occursin("y :: Float64", cs.source)
+    end
+
+    # ── Julia executable semantics ────────────────────────────────────────────
+    @testset "Julia executable semantics – basic equations" begin
+        c = RationalClock(1, 10)
+        x = var(:x, Float64, c)
+        y = var(:y, Float64, c)
+
+        e1 = eq(x, lit(1.0))
+        e2 = eq(y, binop(:+, ref(x), lit(2.0)))
+        blk = sync_block(:ExecBasic, [x, y], SyncNode[e1, e2], ClockExpr[c])
+
+        env   = infer_clocks!(blk)
+        dfg   = build_dependency_graph(blk, env)
+        order = causal_order(dfg)
+        sir   = lower_to_sir(blk, env, order)
+        cs    = emit_julia(sir)
+
+        m = compile_and_load(cs)
+        state = m.ExecBasicState()
+
+        # Initial values are zero-initialized
+        @test state.x == 0.0
+        @test state.y == 0.0
+
+        m.step!(state)
+
+        # After one step: x=1.0, y=x+2.0=3.0
+        @test state.x == 1.0
+        @test state.y == 3.0
+    end
+
+    @testset "Julia executable semantics – prev() delay" begin
+        c = RationalClock(1, 10)
+        x = var(:x, Float64, c)
+        y = var(:y, Float64, c)
+
+        # x = 5.0 every tick; y = prev(x, 0.0) — one-tick delay
+        ex = eq(x, lit(5.0))
+        ey = eq(y, prev(ref(x), lit(0.0)))
+        blk = sync_block(:ExecPrev, [x, y], SyncNode[ex, ey], ClockExpr[c])
+
+        env   = infer_clocks!(blk)
+        dfg   = build_dependency_graph(blk, env)
+        order = causal_order(dfg)
+        sir   = lower_to_sir(blk, env, order)
+        cs    = emit_julia(sir)
+
+        # State has _prev_x field for delayed storage
+        @test occursin("_prev_x", cs.source)
+
+        m = compile_and_load(cs)
+        state = m.ExecPrevState()
+
+        # Step 1: y reads initial start value (0.0), then _prev_x gets updated to 5.0
+        m.step!(state)
+        @test state.x == 5.0
+        @test state.y == 0.0   # reads prev value (start=0.0)
+
+        # Step 2: y reads _prev_x=5.0 stored after step 1
+        m.step!(state)
+        @test state.x == 5.0
+        @test state.y == 5.0
     end
 
     # ── C code generation ─────────────────────────────────────────────────────
